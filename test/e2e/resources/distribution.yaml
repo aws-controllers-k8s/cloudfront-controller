@@ -17,6 +17,7 @@ spec:
     origins:
       items:
       - id: $ORIGIN_ID
+        connectionTimeout: 9
         domainName: $ORIGIN_S3_DOMAIN_NAME
         s3OriginConfig:
           originAccessIdentity: ''

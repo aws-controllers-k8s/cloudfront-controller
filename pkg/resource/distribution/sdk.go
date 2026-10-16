@@ -2654,6 +2654,9 @@ func (rm *resourceManager) sdkUpdate(
 	if latest.ko.Status.ETag != nil {
 		input.IfMatch = latest.ko.Status.ETag
 	}
+	if err := rm.setOriginDefaults(ctx, input, desired, delta); err != nil {
+		return nil, err
+	}
 	// ¯\\\_(ツ)_/¯
 	if input.DistributionConfig != nil {
 		setQuantityFields(input.DistributionConfig)

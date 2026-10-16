@@ -83,6 +83,73 @@ def simple_distribution():
 @service_marker
 @pytest.mark.canary
 class TestDistribution:
+    def test_sparse_origin_update(self, simple_distribution):
+        ref, _, distribution_id = simple_distribution
+
+        assert k8s.wait_on_condition(
+            ref,
+            "ACK.ResourceSynced",
+            "True",
+            wait_periods=CHECK_STATUS_WAIT_SECONDS // 10,
+        )
+
+        cr = k8s.get_resource(ref)
+        origin = cr['spec']['distributionConfig']['origins']['items'][0]
+        s3_origin = {
+            "id": origin['id'],
+            "domainName": origin['domainName'],
+            "connectionTimeout": 8,
+            "s3OriginConfig": {"originAccessIdentity": ""},
+        }
+        k8s.patch_custom_resource(ref, {"spec": {"distributionConfig": {"origins": {"items": [s3_origin]}}}})
+        time.sleep(MODIFY_WAIT_AFTER_SECONDS)
+        assert k8s.wait_on_condition(
+            ref,
+            "ACK.ResourceSynced",
+            "True",
+            wait_periods=CHECK_STATUS_WAIT_SECONDS // 10,
+        )
+
+        latest = distribution.get(distribution_id)
+        assert latest['DistributionConfig']['Origins']['Items'][0]['ConnectionTimeout'] == 8
+
+        custom_origin = {
+            "id": "custom-origin",
+            "domainName": "example.com",
+            "customOriginConfig": {
+                "httpPort": 80,
+                "httpSPort": 443,
+                "originProtocolPolicy": "https-only",
+            },
+        }
+        k8s.patch_custom_resource(ref, {"spec": {"distributionConfig": {"origins": {"items": [s3_origin, custom_origin]}}}})
+        time.sleep(MODIFY_WAIT_AFTER_SECONDS)
+        assert k8s.wait_on_condition(
+            ref,
+            "ACK.ResourceSynced",
+            "True",
+            wait_periods=CHECK_STATUS_WAIT_SECONDS // 10,
+        )
+
+        latest = distribution.get(distribution_id)
+        origins = {o['Id']: o for o in latest['DistributionConfig']['Origins']['Items']}
+        assert origins[origin['id']]['ConnectionTimeout'] == 8
+        assert origins["custom-origin"]['CustomOriginConfig']['OriginSslProtocols']['Items'] == ["TLSv1", "TLSv1.1", "TLSv1.2"]
+
+        etag = distribution.get_etag(distribution_id)
+        k8s.patch_custom_resource(ref, {"spec": {"tags": [{"key": "hello", "value": "world"}, {"key": "sparse", "value": "origin"}]}})
+        time.sleep(CHECK_STATUS_WAIT_SECONDS // 5)
+        assert k8s.wait_on_condition(
+            ref,
+            "ACK.ResourceSynced",
+            "True",
+            wait_periods=CHECK_STATUS_WAIT_SECONDS // 10,
+        )
+
+        arn = cr['status']['ackResourceMetadata']['arn']
+        assert {"Key": "sparse", "Value": "origin"} in distribution.get_tags(arn)
+        assert distribution.get_etag(distribution_id) == etag
+
     def test_crud(self, simple_distribution):
         ref, res, distribution_id = simple_distribution
 

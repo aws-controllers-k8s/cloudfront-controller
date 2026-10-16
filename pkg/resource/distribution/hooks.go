@@ -18,8 +18,10 @@ import (
 	"fmt"
 	"time"
 
+	ackcompare "github.com/aws-controllers-k8s/runtime/pkg/compare"
 	ackrequeue "github.com/aws-controllers-k8s/runtime/pkg/requeue"
 	"github.com/aws/aws-sdk-go-v2/aws"
+	svcsdk "github.com/aws/aws-sdk-go-v2/service/cloudfront"
 	svcsdktypes "github.com/aws/aws-sdk-go-v2/service/cloudfront/types"
 
 	svcapitypes "github.com/aws-controllers-k8s/cloudfront-controller/apis/v1alpha1"
@@ -183,6 +185,95 @@ func setQuantityFields(dc *svcsdktypes.DistributionConfig) {
 			grs.Quantity = aws.Int32(int32(len(grs.Items)))
 		}
 	}
+}
+
+// Server-side origin defaults, see https://docs.aws.amazon.com/AmazonCloudFront/latest/APIReference/API_Origin.html
+const (
+	defaultConnectionAttempts     = 3
+	defaultConnectionTimeout      = 10
+	defaultOriginReadTimeout      = 30
+	defaultOriginKeepaliveTimeout = 5
+)
+
+// Not documented in the API model; observed server behaviour, order matters for the delta.
+var defaultOriginSSLProtocols = []string{"TLSv1", "TLSv1.1", "TLSv1.2"}
+
+// withOriginDefaults returns a copy of r with unset origin fields set to CloudFront's defaults.
+// TODO: cache behaviors and origin groups have the same sparse-update problem (aws-controllers-k8s/community#2461).
+func withOriginDefaults(r *resource) *resource {
+	if r == nil || r.ko.Spec.DistributionConfig == nil ||
+		r.ko.Spec.DistributionConfig.Origins == nil {
+		return r
+	}
+	ko := r.ko.DeepCopy()
+	for _, o := range ko.Spec.DistributionConfig.Origins.Items {
+		if o == nil {
+			continue
+		}
+		if o.ConnectionAttempts == nil {
+			o.ConnectionAttempts = aws.Int64(defaultConnectionAttempts)
+		}
+		if o.ConnectionTimeout == nil {
+			o.ConnectionTimeout = aws.Int64(defaultConnectionTimeout)
+		}
+		if o.CustomHeaders == nil {
+			o.CustomHeaders = &svcapitypes.CustomHeaders{}
+		}
+		if o.OriginAccessControlID == nil {
+			o.OriginAccessControlID = aws.String("")
+		}
+		if o.OriginPath == nil {
+			o.OriginPath = aws.String("")
+		}
+		if o.OriginShield == nil {
+			o.OriginShield = &svcapitypes.OriginShield{Enabled: aws.Bool(false)}
+		}
+		if s3 := o.S3OriginConfig; s3 != nil && s3.OriginReadTimeout == nil {
+			s3.OriginReadTimeout = aws.Int64(defaultOriginReadTimeout)
+		}
+		if coc := o.CustomOriginConfig; coc != nil {
+			if coc.OriginKeepaliveTimeout == nil {
+				coc.OriginKeepaliveTimeout = aws.Int64(defaultOriginKeepaliveTimeout)
+			}
+			if coc.OriginReadTimeout == nil {
+				coc.OriginReadTimeout = aws.Int64(defaultOriginReadTimeout)
+			}
+			if coc.OriginSSLProtocols == nil {
+				coc.OriginSSLProtocols = &svcapitypes.OriginSSLProtocols{
+					Items: aws.StringSlice(defaultOriginSSLProtocols),
+				}
+			}
+		}
+		if voc := o.VPCOriginConfig; voc != nil {
+			if voc.OriginKeepaliveTimeout == nil {
+				voc.OriginKeepaliveTimeout = aws.Int64(defaultOriginKeepaliveTimeout)
+			}
+			if voc.OriginReadTimeout == nil {
+				voc.OriginReadTimeout = aws.Int64(defaultOriginReadTimeout)
+			}
+		}
+	}
+	return &resource{ko}
+}
+
+// setOriginDefaults fills input's origins from a defaulted copy of desired, leaving desired untouched.
+func (rm *resourceManager) setOriginDefaults(
+	ctx context.Context,
+	input *svcsdk.UpdateDistributionInput,
+	desired *resource,
+	delta *ackcompare.Delta,
+) error {
+	if input.DistributionConfig == nil {
+		return nil
+	}
+	defaulted, err := rm.newUpdateRequestPayload(ctx, withOriginDefaults(desired), delta)
+	if err != nil {
+		return err
+	}
+	if defaulted.DistributionConfig != nil {
+		input.DistributionConfig.Origins = defaulted.DistributionConfig.Origins
+	}
+	return nil
 }
 
 // getTags retrieves the resource's associated tags.

@@ -102,6 +102,19 @@ def get(distribution_id):
     except c.exceptions.NoSuchDistribution:
         return None
 
+def get_etag(distribution_id):
+    """Returns the ETag of the Distribution's current config.
+
+    If no such Distribution exists, returns None.
+    """
+    c = boto3.client('cloudfront')
+    try:
+        resp = c.get_distribution_config(Id=distribution_id)
+        return resp['ETag']
+    except c.exceptions.NoSuchDistribution:
+        return None
+
+
 def get_tags(distribution_arn):
     """Returns tags for distribution.
 
