@@ -41,6 +41,7 @@ func newResourceDelta(
 		delta.Add("", a, b)
 		return delta
 	}
+	a, b = withOriginDefaults(a), withOriginDefaults(b)
 
 	if ackcompare.HasNilDifference(a.ko.Spec.DistributionConfig, b.ko.Spec.DistributionConfig) {
 		delta.Add("Spec.DistributionConfig", a.ko.Spec.DistributionConfig, b.ko.Spec.DistributionConfig)
